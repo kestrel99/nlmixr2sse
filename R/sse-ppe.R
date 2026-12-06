@@ -84,15 +84,34 @@
     function(par) -sum(stats::dchisq(retained, df = par, ncp = ncp, log = TRUE))
   }
   init <- mean(retained) - if (estimate_ncp) df else ncp
+  lower <- 1e-16
   fit <- stats::optim(
-    par = init, fn = objective, lower = 1e-16,
+    par = init, fn = objective, lower = lower,
     method = "L-BFGS-B"
   )
   if (!identical(as.integer(fit$convergence), 0L)) {
-    .abortSSE(c(
-      "The test-statistic likelihood did not converge.",
-      "i" = "{.field optim} said: {fit$message %||% 'no message'}."
-    ))
+    # L-BFGS-B's finite-difference line search can stop with "ABNORMAL_
+    # TERMINATION_IN_LNSRCH" when it is already at the optimum: the objective
+    # is flat there, and test statistics formed as differences of large OFVs
+    # carry rounding noise (around 1e-13) that the numerical gradient picks
+    # up. The problem is one-dimensional, so re-solve it with a bounded
+    # derivative-free search. The MLE cannot lie far above the largest
+    # retained value (the mean of the distribution is df + ncp), so the upper
+    # bound is generous; an estimate pinned at it is still a failure.
+    upper <- 2 * max(retained) + 10
+    alt <- stats::optimize(objective, lower = lower, upper = upper, tol = 1e-10)
+    if (!is.finite(alt$objective) || alt$minimum >= upper * (1 - 1e-6)) {
+      .abortSSE(c(
+        "The test-statistic likelihood did not converge.",
+        "i" = "{.field optim} said: {fit$message %||% 'no message'}."
+      ))
+    }
+    fit <- list(
+      par = alt$minimum,
+      value = alt$objective,
+      convergence = 0L,
+      message = paste0("optimize() after L-BFGS-B stopped: ", fit$message %||% "no message")
+    )
   }
   list(
     estimate = fit$par,

@@ -92,22 +92,25 @@ test_that("the diagnostic p-value floor is 1/(bootstrapSamples + 1), never 0", {
 })
 
 test_that("bootstrap_successful/failed count refit errors, not just requested samples", {
-  # df = 1000 with only 2 retained values reliably starves most refits (as
-  # .ppeParametricBootstrap()'s own "bootstrap failures are counted" test
-  # documents), producing real, non-zero failures to count. These extreme
-  # parameters also push pchisq()'s noncentral-chi-square series past its
-  # convergence tolerance when computing the observed CvM discrepancy --
-  # an unrelated numerical quirk of R's pchisq() at this extreme ncp/x
-  # combination, not something this test is checking, so it is suppressed.
-  res <- suppressWarnings(.ppeDiagnosticPValue(
-    c(1e-8, 2e-8), df = 1000, estimate = 1e10, target = "ncp",
+  # Make every third refit fail, so the counts are known exactly (see the
+  # matching .ppeParametricBootstrap() test in test-sse-ppe.R).
+  real_mle <- .ppeChiSquareMle
+  calls <- 0L
+  local_mocked_bindings(.ppeChiSquareMle = function(...) {
+    calls <<- calls + 1L
+    if (calls %% 3L == 0L) stop("simulated refit failure")
+    real_mle(...)
+  })
+  x <- ppe_dofv(n = 50L, df = 1, ncp = 8, seed = 3L)
+  res <- .ppeDiagnosticPValue(
+    x, df = 1, estimate = 8, target = "ncp",
     bootstrapSamples = 30L, seed = 5L
-  ))
+  )
 
   expect_equal(res$bootstrap_requested, 30L)
   expect_equal(res$bootstrap_successful + res$bootstrap_failed, 30L)
-  expect_gt(res$bootstrap_failed, 0L)
-  expect_gt(res$bootstrap_successful, 0L)
+  expect_equal(res$bootstrap_failed, 10L)
+  expect_equal(res$bootstrap_successful, 20L)
 })
 
 test_that("a p-value of NA is reported when every bootstrap refit fails", {

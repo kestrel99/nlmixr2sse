@@ -244,22 +244,25 @@ test_that("bootstrapSamples = 0 skips the bootstrap without changing the estimat
 })
 
 test_that("bootstrap failures are counted rather than aborting the fit", {
-  # estimate = 1e-16, df = 1, nRetained = 3L (as first tried) produces zero
-  # actual refit failures at this seed -- rchisq() draws from a near-zero
-  # ncp are still almost surely positive, so .ppeChiSquareMle() almost
-  # always has enough retained values to fit. That made
-  # `n_successful + n_failed == bootstrapSamples` tautological: it holds by
-  # construction regardless of whether the tryCatch() error handling in
-  # .ppeParametricBootstrap() does anything at all. df = 1000 with only 2
-  # retained values instead reliably starves most refits (fewer retained
-  # values than the density has effective degrees of freedom), producing
-  # real, non-zero failures to count.
-  res <- .ppeParametricBootstrap(1e10, df = 1000, nRetained = 2L,
+  # Refits of well-behaved draws essentially never fail, which would make
+  # `n_successful + n_failed == bootstrapSamples` hold by construction
+  # whether or not .ppeParametricBootstrap()'s tryCatch() does anything.
+  # (An earlier version used df = 1000, ncp = 1e10 to provoke failures, but
+  # those were L-BFGS-B line-search stops at the optimum, which the MLE now
+  # recovers from.) Make every third refit fail instead.
+  real_mle <- .ppeChiSquareMle
+  calls <- 0L
+  local_mocked_bindings(.ppeChiSquareMle = function(...) {
+    calls <<- calls + 1L
+    if (calls %% 3L == 0L) stop("simulated refit failure")
+    real_mle(...)
+  })
+  res <- .ppeParametricBootstrap(8, df = 1, nRetained = 50L,
                                  bootstrapSamples = 30L, seed = 5L)
 
   expect_equal(res$n_successful + res$n_failed, 30L)
-  expect_gt(res$n_failed, 0L)
-  expect_gt(res$n_successful, 0L)
+  expect_equal(res$n_failed, 10L)
+  expect_equal(res$n_successful, 20L)
 })
 
 test_that("the df-target bootstrap also brackets its point estimate", {
@@ -358,4 +361,20 @@ test_that("ppeSummary reports one row per comparison, distinguishing power from 
   expect_equal(s$mode, c("power", "type1"))
   expect_equal(s$parameter, c("ncp", "df"))
   expect_true(all(s$interval_type == "model_based"))
+})
+
+test_that("the MLE survives rounding noise that stalls the L-BFGS-B line search", {
+  # Statistics formed as OFV differences, (1000 + d) - 1000, differ from d by
+  # ~1e-13. For this draw that is enough for L-BFGS-B to stop at the optimum
+  # with ABNORMAL_TERMINATION_IN_LNSRCH; the fit must fall back, not abort.
+  d <- ppe_dofv(n = 80L, df = 1, ncp = 10, seed = 21L)
+  noisy <- (1000 + d) - 1000
+  obj <- function(p) -sum(stats::dchisq(noisy[noisy > 0], df = 1, ncp = p, log = TRUE))
+  ref <- stats::optimize(obj, c(0, 50), tol = 1e-10)$minimum
+
+  fit <- .ppeChiSquareMle(noisy, df = 1)
+
+  expect_equal(fit$convergence, 0L)
+  expect_equal(fit$estimate, ref, tolerance = 1e-6)
+  expect_equal(fit$estimate, .ppeChiSquareMle(d, df = 1)$estimate, tolerance = 1e-6)
 })

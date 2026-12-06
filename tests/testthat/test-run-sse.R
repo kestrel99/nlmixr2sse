@@ -389,6 +389,77 @@ test_that("simulationRecord preserves row identifiers through rxSolve output", {
   expect_false(".sse_row_id" %in% names(rec$data))
 })
 
+test_that("applySimulatedValues matches standard columns in any case", {
+  ref <- data.frame(
+    id = c(1, 1, 1),
+    time = c(0, 1, 2),
+    amt = c(100, NA, NA),
+    evid = c(1, 0, 0),
+    dv = c(NA, 10, 20),
+    stringsAsFactors = FALSE
+  )
+  ref$.sse_row_id <- seq_len(nrow(ref))
+  # rxSolve() returns only the observation rows
+  solved <- data.frame(sim = c(11, 21), .sse_row_id = 2:3)
+
+  out <- .applySimulatedValues(ref, solved)
+
+  expect_equal(out$dv, c(NA, 11, 21))
+  expect_false("DV" %in% names(out))
+  expect_false(".sse_row_id" %in% names(out))
+
+  ref_mdv <- data.frame(ID = 1, mdv = c(1, 0), DV = c(5, 10))
+  ref_mdv$.sse_row_id <- 1:2
+  out_mdv <- .applySimulatedValues(
+    ref_mdv,
+    data.frame(sim = 12, .sse_row_id = 2L)
+  )
+  expect_equal(out_mdv$DV, c(5, 12))
+})
+
+test_that("simulationRecord works with lower-case standard columns", {
+  skip_if_not_installed("nlmixr2data")
+  lower <- nlmixr2data::theo_sd
+  std <- c("ID", "TIME", "DV", "AMT", "EVID", "CMT")
+  names(lower)[names(lower) %in% std] <- tolower(names(lower)[names(lower) %in% std])
+
+  ref_fit <- try(
+    suppressMessages(suppressWarnings(
+      nlmixr2utils::nlmixr2(
+        .sse_ref_model,
+        lower,
+        est = "focei",
+        control = list(print = 0L, covMethod = "r", eval.max = 30L)
+      )
+    )),
+    silent = TRUE
+  )
+  if (inherits(ref_fit, "try-error")) {
+    skip("reference fit failed")
+  }
+  tmp <- tempfile("nlmixr2sse-sim-record-lower-")
+  dir.create(tmp)
+  dir.create(file.path(tmp, "simulations"))
+  on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)
+
+  ref_data <- .getFitData(ref_fit)
+  rec <- .simulationRecord(
+    sample = 1L,
+    fit = ref_fit,
+    refData = ref_data,
+    control = runSSEControl(workers = 1L),
+    outputDir = tmp,
+    schema = .rawResultsSchemaForFit(ref_fit),
+    paramSet = .paramSetFromFit(ref_fit)
+  )
+
+  obs <- ref_data$evid == 0
+  expect_equal(nrow(rec$data), nrow(ref_data))
+  expect_false("DV" %in% names(rec$data))
+  expect_equal(rec$data$dv[!obs], ref_data$dv[!obs])
+  expect_false(isTRUE(all.equal(rec$data$dv[obs], ref_data$dv[obs])))
+})
+
 test_that("recomputeSSE rebuilds summaries and writes suffixed outputs", {
   tmp <- tempfile("nlmixr2sse-recompute-")
   on.exit(unlink(tmp, recursive = TRUE, force = TRUE), add = TRUE)

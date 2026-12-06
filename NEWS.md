@@ -218,3 +218,20 @@
 * Phase 6 adds resumable `sse_state.rds` tracking, `runSSEControl(addModels = TRUE)` for fitting new alternatives onto completed runs with saved datasets, and `recomputeSSE()` for rebuilding `sse_results` / `sse_summary` outputs from saved raw results without rerunning simulations or fits.
 * `runSSE()` now supports the Phase 5 uncertainty modes: canonical `rawresInput` with `inFilter`/`outFilter`, covariance-driven theta draws, `randomEstimationInits`, and `updateFix`, while continuing to write `initial_estimates.csv`, canonical `raw_results.*`, and summary outputs.
 * `print()` and `summary()` methods for `nlmixr2SSE` now provide wide, human-readable summary tables on top of the tidy summary data stored in the returned object.
+
+## Bug fixes
+
+* `runSSE()` now accepts data with the standard columns (`DV`, `EVID`, `MDV`)
+  in any case, as nlmixr2 does. Previously, lower-case columns (for example
+  `evid` and `dv`, as in `nlmixr2data::warfarin`) stopped every replicate with
+  "Simulation output did not align with the original observation rows",
+  because dosing rows were counted as observations and the simulated values
+  were written to a new `DV` column.
+* The distribution-based PPE fit (`ppeSummary()`, `plotSSEPpePower()`,
+  `plotSSEPpeDiagnostics()`) no longer aborts with "The test-statistic
+  likelihood did not converge" when L-BFGS-B stops at the optimum with
+  `ABNORMAL_TERMINATION_IN_LNSRCH`. Test statistics computed as differences
+  of large OFVs carry rounding noise that can stall the line search; the
+  one-parameter fit is now re-solved with `optimize()` in that case. Fits
+  that converged before are unchanged. Bootstrap refits that failed for this
+  reason now succeed, so `n_bootstrap_failed` can be lower than before.

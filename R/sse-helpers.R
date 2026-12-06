@@ -1273,17 +1273,30 @@
   )
 }
 
+# Name of a standard data column (DV, EVID, MDV, ...) as it appears in
+# `data`. nlmixr2 and rxode2 accept these columns in any case, so an exact
+# upper-case match is preferred and a case-insensitive one used otherwise.
+# Returns NULL when the column is absent.
+.findDataCol <- function(data, name) {
+  nms <- names(data)
+  if (name %in% nms) {
+    return(name)
+  }
+  hit <- nms[toupper(nms) == name]
+  if (length(hit)) hit[1] else NULL
+}
+
 .isObservationRow <- function(data) {
-  mdv <- if ("MDV" %in% names(data)) {
-    suppressWarnings(as.numeric(data$MDV))
-  } else {
-    rep(0, nrow(data))
+  .numericCol <- function(name) {
+    col <- .findDataCol(data, name)
+    if (is.null(col)) {
+      rep(0, nrow(data))
+    } else {
+      suppressWarnings(as.numeric(data[[col]]))
+    }
   }
-  evid <- if ("EVID" %in% names(data)) {
-    suppressWarnings(as.numeric(data$EVID))
-  } else {
-    rep(0, nrow(data))
-  }
+  mdv <- .numericCol("MDV")
+  evid <- .numericCol("EVID")
   (is.na(evid) | evid == 0) & (is.na(mdv) | mdv == 0)
 }
 
@@ -1307,7 +1320,8 @@
     .abortSSE("Simulation output did not contain the {.field sim} column.")
   }
 
-  out$DV[obs] <- solved$sim[solved_obs]
+  dv_col <- .findDataCol(out, "DV") %||% "DV"
+  out[[dv_col]][obs] <- solved$sim[solved_obs]
 
   for (column in appendColumns %||% character(0)) {
     if (!column %in% names(solved)) {
